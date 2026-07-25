@@ -1,0 +1,315 @@
+/* Design tokens (whitelabel).
+   Per rebrandare: cambia il colore d'accento (--ui-accent) e la scala di tinte chiare
+   (--ui-mint … --ui-foam), più eventualmente i font. Tutti i componenti usano queste
+   variabili, quindi non serve toccare i singoli file. Vedi docs/WHITELABEL.md. */
+
+:root {
+  /* --- Colore d'accento + scala (di default indigo neutro). Cambia questi per rebrandare. --- */
+  --ui-accent: #4f46e5; /* primario: bottoni, link, focus */
+  --ui-mint: #6366f1;
+  --ui-soft-mint: #818cf8;
+  --ui-pale-mint: #a5b4fc;
+  --ui-ice-mint: #c7d2fe;
+  --ui-foam: #eef2ff; /* tinta chiarissima: sfondo pill/hover */
+
+  /* --- Neutri scuri (testo scuro / superfici scure) --- */
+  --ui-deep-forest: #0f172a;
+  --ui-forest-dark: #1e293b; /* testo scuro secondario, superfici "hero" */
+  --ui-forest-mid: #4338ca; /* hover del bottone primario (accento più scuro) */
+
+  /* --- Neutri --- */
+  --ui-ink: #0f172a;
+  --ui-steel: #64748b;
+  --ui-white: #ffffff;
+
+  /* --- Rosso semantico (errori / azioni distruttive) --- */
+  --ui-danger-text: #b42318;
+  --ui-destructive-action: #b42318;
+  /* Variante schiarita per testo negativo su superfici scure (--ui-forest-dark). */
+  --ui-danger-text-on-dark: #e1a7a3;
+  /* Rosso più acceso per alert che devono saltare all'occhio. */
+  --ui-danger-strong: #d92d20;
+  --ui-danger-strong-bg: rgba(217, 45, 32, 0.07);
+
+  /* --- Font (sostituibili nel whitelabel) --- */
+  --ui-font-display: 'Fraunces', serif;
+  --ui-font-body: 'Inter', -apple-system, sans-serif;
+  --ui-font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+
+  /* --- Bordi / radius / ombra --- */
+  --ui-border-hairline: 1px solid rgba(15, 23, 42, 0.1);
+  --ui-border-hairline-dark: 1px solid rgba(226, 232, 240, 0.16);
+  --ui-radius-sharp: 2px;
+  --ui-radius-card: 8px;
+  --ui-radius-pill: 9999px;
+  --ui-shadow-soft: 0 8px 32px rgba(15, 23, 42, 0.08);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: var(--ui-font-body);
+  color: var(--ui-ink);
+  background: var(--ui-white);
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3 {
+  font-family: var(--ui-font-display);
+  font-weight: 600;
+  margin: 0;
+  color: var(--ui-ink);
+}
+
+.ui-kicker {
+  font-family: var(--ui-font-mono);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-size: 0.75rem;
+  color: var(--ui-accent);
+}
+
+.ui-btn {
+  font-family: var(--ui-font-body);
+  font-weight: 600;
+  font-size: 0.95rem;
+  padding: 0.6rem 1.1rem;
+  border-radius: var(--ui-radius-card);
+  border: none;
+  cursor: pointer;
+  transition: background-color 0.15s ease, transform 0.1s ease;
+}
+
+.ui-btn:active {
+  transform: translateY(1px);
+}
+
+.ui-btn-primary {
+  background: var(--ui-accent);
+  color: var(--ui-white);
+}
+
+.ui-btn-primary:hover {
+  background: var(--ui-forest-mid);
+}
+
+.ui-btn-secondary {
+  background: transparent;
+  color: var(--ui-forest-dark);
+  border: var(--ui-border-hairline);
+}
+
+.ui-btn-secondary:hover {
+  border-color: var(--ui-accent);
+}
+
+/* Bottoni "soft": azioni secondarie/frequenti che non devono competere con ui-btn-primary. */
+.ui-btn-soft {
+  font-family: var(--ui-font-body);
+  font-weight: 500;
+  font-size: 0.8rem;
+  padding: 0.35rem 0.7rem;
+  border-radius: var(--ui-radius-card);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  background: transparent;
+  color: var(--ui-steel);
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.ui-btn-soft:hover {
+  background: var(--ui-foam);
+  border-color: var(--ui-accent);
+  color: var(--ui-forest-dark);
+}
+
+.ui-btn-soft-danger {
+  color: var(--ui-destructive-action);
+}
+
+.ui-btn-soft-danger:hover {
+  background: rgba(180, 35, 24, 0.06);
+  border-color: var(--ui-destructive-action);
+}
+
+/* Toggle testuale in accento (non un box grigio bordato). */
+.ui-row-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-family: var(--ui-font-body);
+  font-weight: 600;
+  font-size: 0.8rem;
+  color: var(--ui-accent);
+  background: none;
+  border: none;
+  padding: 0.3rem 0.15rem;
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+
+.ui-row-toggle:hover {
+  color: var(--ui-forest-mid);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* Bottone icona rotondo (menu "altre azioni"). */
+.ui-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: var(--ui-radius-pill);
+  border: none;
+  background: transparent;
+  color: var(--ui-steel);
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.ui-icon-btn:hover {
+  background: var(--ui-foam);
+  color: var(--ui-forest-dark);
+}
+
+/* Voci del menu "altre azioni" (⋯) per riga. */
+.ui-menu-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  font-family: var(--ui-font-body);
+  font-weight: 500;
+  font-size: 0.85rem;
+  padding: 0.45rem 0.75rem;
+  border: none;
+  border-radius: var(--ui-radius-sharp);
+  background: transparent;
+  color: var(--ui-forest-dark);
+  cursor: pointer;
+}
+
+.ui-menu-item:hover {
+  background: var(--ui-foam);
+}
+
+.ui-menu-item-danger {
+  color: var(--ui-destructive-action);
+}
+
+.ui-menu-item-danger:hover {
+  background: rgba(180, 35, 24, 0.06);
+}
+
+/* Etichetta proprietario conversazione (di chi è questo numero), visibile solo all'admin. */
+.ui-owner-tag {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-family: var(--ui-font-body);
+  font-size: 0.7rem;
+  font-weight: 500;
+  color: var(--ui-steel);
+  background: transparent;
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  border-radius: var(--ui-radius-pill);
+  padding: 0.05rem 0.5rem;
+}
+
+.ui-input {
+  font-family: var(--ui-font-body);
+  font-size: 1rem;
+  padding: 0.6rem 0.75rem;
+  border-radius: var(--ui-radius-card);
+  border: 1px solid rgba(15, 23, 42, 0.16);
+  width: 100%;
+  background: var(--ui-white);
+  color: var(--ui-ink);
+}
+
+.ui-input:focus {
+  outline: none;
+  border-color: var(--ui-accent);
+}
+
+.ui-card {
+  background: var(--ui-white);
+  border: var(--ui-border-hairline);
+  border-radius: var(--ui-radius-card);
+  box-shadow: var(--ui-shadow-soft);
+  transition: transform 0.15s ease;
+}
+
+.ui-card:hover {
+  transform: translateY(-2px);
+}
+
+/* Per container fissi (pannelli laterali): l'hover-lift crea un containing block per i figli
+   position:fixed (un modale annidato verrebbe ancorato alla card invece che al viewport). */
+.ui-card-static:hover {
+  transform: none;
+}
+
+.ui-pill {
+  display: inline-block;
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-family: var(--ui-font-mono);
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  background: var(--ui-foam);
+  color: var(--ui-forest-dark);
+  padding: 0.15rem 0.6rem;
+  border-radius: var(--ui-radius-pill);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+/* Inbox mobile: sotto i 768px mostra SOLO la lista o SOLO il thread, mai entrambi affiancati. */
+.ui-back-button {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  .ui-inbox-aside {
+    width: 100% !important;
+  }
+
+  .ui-inbox-aside.ui-hide-mobile,
+  .ui-inbox-thread.ui-hide-mobile {
+    display: none !important;
+  }
+
+  .ui-back-button {
+    display: inline-flex;
+  }
+
+  .ui-inbox-header {
+    padding: 0.6rem 0.85rem !important;
+  }
+
+  .ui-inbox-header-name {
+    max-width: 32vw;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .ui-inbox-header-new-btn {
+    padding: 0.45rem 0.7rem !important;
+    font-size: 0.8rem !important;
+  }
+}
