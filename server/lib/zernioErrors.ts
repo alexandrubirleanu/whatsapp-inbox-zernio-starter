@@ -22,6 +22,17 @@ export function describeMetaError(err: MetaError | null | undefined): DescribedE
   const text = haystack(err)
   const has = (...needles: string[]) => needles.some((n) => text.includes(n))
 
+  // Codici dell'API Zernio v2 (error.code), stabili e documentati: li riconosciamo prima dei testi Meta.
+  if (code === 'rate_limited') {
+    return { code, message: 'Troppi invii in poco tempo: riprova tra qualche minuto.' }
+  }
+  if (code === 'template_required' || code === 'recipient_must_message_first') {
+    return { code, message: 'Finestra di 24 ore scaduta o nessuna conversazione aperta: serve un template approvato per scrivere a questo contatto.' }
+  }
+  if (code === 'recipient_opted_out') {
+    return { code, message: 'Il contatto ha bloccato o non ha acconsentito ai messaggi da questo numero.' }
+  }
+
   // Finestra 24h scaduta (errore più frequente per i venditori).
   if (code === '131047' || code === '470' || has('24-hour', '24 hour', 're-engagement', 'outside the allowed window', 'more than 24 hours')) {
     return { code: code || '131047', message: 'Finestra di 24 ore scaduta: serve un template approvato per riscrivere a questo contatto.' }
@@ -129,7 +140,7 @@ export function describeZernioSendError(raw: unknown): DescribedError {
   // è un intoppo passeggero del servizio WhatsApp. Solo se non c'è un errore Meta reale.
   const looksProviderDown =
     /"type"\s*:\s*"api_error"/i.test(text) ||
-    /"code"\s*:\s*"internal_error"/i.test(text) ||
+    /"code"\s*:\s*"(internal_error|temporarily_unavailable)"/i.test(text) ||
     /connection pool|socket disconnected|secure tls|econnreset|etimedout|service unavailable|bad gateway|gateway timeout/i.test(text) ||
     (httpStatus !== null && httpStatus >= 502)
   if (looksProviderDown && !hasRealText) {
