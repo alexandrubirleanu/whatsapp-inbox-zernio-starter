@@ -36,7 +36,7 @@ Compila `.env`:
 - `RESEND_API_KEY` + `AUTH_SENDER` → da Resend (il dominio del mittente dev'essere verificato).
 - `SEED_ADMIN_EMAIL` → **la tua email** (sarai il primo admin). `SEED_ADMIN_NAME` → il tuo nome.
 - `PUBLIC_URL` → lascialo vuoto in locale (default `http://localhost:3001`).
-- `ZERNIO_WEBHOOK_SECRET` → `openssl rand -hex 32` (serve dopo, per il webhook).
+- `ZERNIO_WEBHOOK_SECRET` → lascialo vuoto per ora: lo genera Zernio quando registri il webhook (§6) e lo copi qui.
 
 Avvia:
 
@@ -112,15 +112,22 @@ collegare a ciascuno uno o più numeri WhatsApp.
 ## 6. Registrare il webhook Zernio
 
 Perché i messaggi in arrivo compaiano nell'inbox, Zernio deve chiamare `POST /webhooks/zernio`
-della tua app. Dopo aver impostato `PUBLIC_URL`, `ZERNIO_API_KEY` e `ZERNIO_WEBHOOK_SECRET`:
+della tua app. Dopo aver impostato `PUBLIC_URL` e `ZERNIO_API_KEY`:
 
 ```bash
 npm run register-webhook
 ```
 
-Registra su Zernio un webhook verso `${PUBLIC_URL}/webhooks/zernio` per gli eventi
-`message.received/delivered/read/failed`, con il tuo secret HMAC. Dettagli e alternative (dashboard,
-aggiornamento) in [`ZERNIO.md`](ZERNIO.md).
+Registra su Zernio (API v2, `POST /v2/webhooks`) un webhook verso `${PUBLIC_URL}/webhooks/zernio` per gli eventi
+`message.received/delivered/read/failed`. Il **secret di firma lo genera Zernio** (non puoi sceglierlo):
+rilancia con `npm run register-webhook -- --print-secret` solo se devi leggerlo (altrimenti dal dashboard)
+e copialo in `ZERNIO_WEBHOOK_SECRET`, poi riavvia l'app.
+
+> **Attenzione.** Un webhook creato con la API v2 ha `payloadVersion: 2`; per gli eventi `message.*` lo spec v2
+> non documenta il formato del payload v2 né conferma che si possano sottoscrivere (il parsing in
+> `server/routes/webhooks/zernio.ts` è quello v1). Se l'API rifiuta gli eventi, o i messaggi non compaiono,
+> crea il webhook dal dashboard Zernio. I webhook già registrati restano validi, senza modifiche.
+> Dettagli e alternative in [`ZERNIO.md`](ZERNIO.md) (§4).
 
 > In locale puoi testare il webhook esponendo `:3001` con un tunnel (es. `ngrok http 3001`) e
 > usando quell'URL come `PUBLIC_URL` per la registrazione.
@@ -135,7 +142,7 @@ aggiornamento) in [`ZERNIO.md`](ZERNIO.md).
 4. Le spunte (consegnato/letto) si aggiornano dagli eventi di stato del webhook.
 
 Se non arriva nulla: vedi la sezione **debug webhook** in [`ZERNIO.md`](ZERNIO.md)
-(`GET /v1/webhooks/logs` mostra le consegne reali).
+(`GET /v2/webhooks/<webhookId>/deliveries` mostra le consegne reali).
 
 ---
 
