@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { Router } from 'express'
 import { asc, desc, eq, sql } from 'drizzle-orm'
 import { db } from '../../db/index'
@@ -305,6 +306,14 @@ router.get('/:id/messages', async (req, res) => {
   res.json(rows)
 })
 
+// Chiave di idempotenza per un invio. Il client genera un `clientMessageId` per ogni invio logico e lo
+// riusa nei retry finché l'esito è ambiguo; la chiave include conversazione e testo, così un testo
+// diverso con lo stesso id non produce 422 `idempotency_key_reused`. Senza id: nessuna chiave stabile.
+export function sendIdempotencyKey(conversationId: number, clientMessageId: unknown, text: string): string | undefined {
+  if (typeof clientMessageId !== 'string' || !clientMessageId.trim() || clientMessageId.length > 100) return undefined
+  return `send-${createHash('sha256').update(JSON.stringify([conversationId, clientMessageId, text])).digest('hex')}`
+}
+
 router.post('/:id/messages', async (req, res) => {
   if (!db) {
     res.status(503).json({ error: 'db_unavailable' })
@@ -367,6 +376,7 @@ router.post('/:id/messages', async (req, res) => {
           zernioConversationId: conversation.zernioConversationId,
           fromZernioProfileId: owner.zernioProfileId,
           text,
+          idempotencyKey: sendIdempotencyKey(conversationId, req.body?.clientMessageId, text),
         })
   } catch (e) {
     console.error('[conversations] invio messaggio/template Zernio fallito:', e)

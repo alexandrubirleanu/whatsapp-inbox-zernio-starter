@@ -1,7 +1,7 @@
 // Wrapper fetch per WhatsApp Message Templates via Zernio (template pre-approvati
 // da Meta, richiesti per aprire una conversazione senza thread esistente).
 
-const ZERNIO_API_BASE_URL = 'https://zernio.com/api'
+import { ZernioApiError, newIdempotencyKey, zernioList, zernioRequest } from './http'
 
 export type ZernioTemplateStatus = 'APPROVED' | 'PENDING' | 'REJECTED'
 
@@ -21,53 +21,29 @@ export type ZernioTemplate = {
   components: ZernioTemplateComponent[]
 }
 
-function requireApiKey(): string {
-  const apiKey = process.env.ZERNIO_API_KEY
-
-  if (!apiKey) {
-    throw new Error('[zernio] ZERNIO_API_KEY non impostata')
-  }
-
-  return apiKey
-}
-
-async function zernioFetch<T>(path: string, init: RequestInit): Promise<T> {
-  const apiKey = requireApiKey()
-
-  const response = await fetch(`${ZERNIO_API_BASE_URL}${path}`, {
-    ...init,
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      'Content-Type': 'application/json',
-      ...init.headers,
-    },
-  })
-
-  if (!response.ok) {
-    const body = await response.text()
-
-    // Errori 5xx dell'API Zernio a volte espongono internals grezzi (es. Mongoose
-    // CastError quando accountId e malformato/stale) invece di un 4xx pulito.
-    // Non li propaghiamo all'utente finale: solo un messaggio generico, il body
-    // grezzo resta nei log server.
-    if (response.status >= 500) {
-      console.error(`[zernio] errore server ${response.status} su ${init.method ?? 'GET'} ${path}: ${body}`)
+// Errori 5xx dell'API Zernio a volte espongono internals grezzi invece di un 4xx pulito.
+// Non li propaghiamo all'utente finale: solo un messaggio generico, il dettaglio resta nei log server.
+async function guard5xx<T>(label: string, run: () => Promise<T>): Promise<T> {
+  try {
+    return await run()
+  } catch (e) {
+    if (e instanceof ZernioApiError && e.status >= 500) {
+      console.error(`[zernio] errore server su ${label}: ${e.message}`)
       throw new Error('[zernio] servizio non disponibile, riprova piu tardi')
     }
-
-    throw new Error(`[zernio] richiesta fallita: ${init.method ?? 'GET'} ${path} status ${response.status}, body ${body}`)
+    throw e
   }
-
-  return (await response.json()) as T
 }
 
+// v2: GET /channels/whatsapp/{accountId}/templates (una voce per nome E lingua, paginata a cursore).
 export async function listTemplates(accountId: string): Promise<ZernioTemplate[]> {
-  const json = await zernioFetch<{ success?: boolean; templates?: ZernioTemplate[] }>(
-    `/v1/whatsapp/templates?accountId=${encodeURIComponent(accountId)}`,
-    { method: 'GET' },
-  )
-
-  return json.templates ?? []
+  return guard5xx('GET templates', async () => {
+    const { items } = await zernioList<ZernioTemplate>(
+      `/channels/whatsapp/${encodeURIComponent(accountId)}/templates`,
+      'richiesta fallita: GET templates',
+    )
+    return items
+  })
 }
 
 export type CreateTemplateInput = {
@@ -78,6 +54,8 @@ export type CreateTemplateInput = {
   bodyText: string
 }
 
+// v2: POST /channels/whatsapp/{accountId}/templates (idempotency-key obbligatoria; `accountId` va nel path,
+// non nel body: i campi sconosciuti sono rifiutati con 400 unknown_field). La risposta e il template stesso.
 export async function createTemplate({
   accountId,
   name,
@@ -85,44 +63,52 @@ export async function createTemplate({
   language,
   bodyText,
 }: CreateTemplateInput): Promise<Pick<ZernioTemplate, 'id' | 'name' | 'status'>> {
-  const json = await zernioFetch<{ success?: boolean; template?: ZernioTemplate }>('/v1/whatsapp/templates', {
-    method: 'POST',
-    body: JSON.stringify({
-      accountId,
-      name,
-      category,
-      language,
-      // La doc Zernio mostra "type": "BODY" (maiuscolo) ma l'API reale valida solo
-      // il valore minuscolo "body" — con "BODY" risponde 400 {error:"Invalid input"}
-      // senza altra spiegazione. Verificato empiricamente contro l'API il 2026-07-05.
-      components: [{ type: 'body', text: bodyText }],
-    }),
-  })
+  const template = await guard5xx('POST templates', () =>
+    zernioRequest<Partial<ZernioTemplate>>(
+      `/channels/whatsapp/${encodeURIComponent(accountId)}/templates`,
+      'richiesta fallita: POST templates',
+      {
+        method: 'POST',
+        idempotencyKey: newIdempotencyKey(),
+        body: {
+          name,
+          category,
+          language,
+          // Lo schema v2 accetta solo il tipo minuscolo "body" (const nello spec).
+          components: [{ type: 'body', text: bodyText }],
+        },
+      },
+    ),
+  )
 
-  if (!json.template) {
-    throw new Error(`[zernio] creazione template senza risposta template: ${JSON.stringify(json)}`)
+  if (!template.id || !template.name || !template.status) {
+    throw new Error(`[zernio] creazione template senza risposta template: ${JSON.stringify(template)}`)
   }
 
   return {
-    id: json.template.id,
-    name: json.template.name,
-    status: json.template.status,
+    id: template.id,
+    name: template.name,
+    status: template.status,
   }
 }
 
+// v2 cancella UNA variante di lingua per id (DELETE .../templates/{templateId}). v1 cancellava per nome
+// tutte le lingue: per mantenere lo stesso comportamento si elencano le varianti con quel nome e si
+// cancella ciascun id.
 export async function deleteTemplate(accountId: string, name: string): Promise<void> {
-  const apiKey = requireApiKey()
+  await guard5xx('DELETE templates', async () => {
+    const { items } = await zernioList<ZernioTemplate>(
+      `/channels/whatsapp/${encodeURIComponent(accountId)}/templates`,
+      'eliminazione template fallita: GET templates',
+      { name },
+    )
 
-  const response = await fetch(
-    `${ZERNIO_API_BASE_URL}/v1/whatsapp/templates/${encodeURIComponent(name)}?accountId=${encodeURIComponent(accountId)}`,
-    {
-      method: 'DELETE',
-      headers: { Authorization: `Bearer ${apiKey}` },
-    },
-  )
-
-  if (!response.ok) {
-    const body = await response.text()
-    throw new Error(`[zernio] eliminazione template fallita: DELETE /v1/whatsapp/templates/${name} status ${response.status}, body ${body}`)
-  }
+    for (const template of items) {
+      await zernioRequest(
+        `/channels/whatsapp/${encodeURIComponent(accountId)}/templates/${encodeURIComponent(template.id)}`,
+        `eliminazione template fallita: DELETE templates/${name}`,
+        { method: 'DELETE' },
+      )
+    }
+  })
 }

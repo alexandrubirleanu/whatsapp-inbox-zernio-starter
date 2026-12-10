@@ -649,6 +649,9 @@ export default function Inbox() {
   // (fetch fuori ordine o semplicemente lenta) non sovrascrive `messages` con
   // il thread sbagliato.
   const activeConversationIdRef = useRef<number | null>(null)
+  // Id dell'invio logico in corso: riusato se l'utente ritenta lo STESSO testo sulla stessa conversazione dopo
+  // un esito ambiguo, così Zernio non consegna il messaggio due volte (idempotency-key lato server).
+  const pendingSendRef = useRef<{ conversationId: number; text: string; id: string } | null>(null)
 
   const loadMessages = useCallback((conversationId: number) => {
     fetch(`/api/conversations/${conversationId}/messages`, { credentials: 'include' })
@@ -930,14 +933,20 @@ export default function Inbox() {
     setSending(true)
     setSendError(null)
     try {
+      const text = draft.trim()
+      const pending = pendingSendRef.current
+      const clientMessageId =
+        pending && pending.conversationId === targetConversationId && pending.text === text ? pending.id : crypto.randomUUID()
+      pendingSendRef.current = { conversationId: targetConversationId, text, id: clientMessageId }
       const res = await fetch(`/api/conversations/${targetConversationId}/messages`, {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: draft.trim() }),
+        body: JSON.stringify({ text, clientMessageId }),
       })
 
       if (res.ok) {
+        pendingSendRef.current = null
         const created: Message = await res.json()
         // Se l'utente ha cambiato conversazione mentre l'invio era in corso,
         // non iniettare il messaggio nel thread ora visualizzato: la prossima

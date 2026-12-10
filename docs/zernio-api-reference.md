@@ -2,7 +2,8 @@
 
 Reference sintetica degli endpoint Zernio rilevanti per una app di messaggistica WhatsApp: autenticazione, numeri/WABA, invio messaggi, template, webhook e pricing. È una versione ripulita e riorganizzata, focalizzata sul solo canale WhatsApp. Per la guida di integrazione passo-passo vedi [`ZERNIO.md`](./ZERNIO.md).
 
-- **Base URL**: `https://zernio.com/api`
+- **Base URL**: `https://api.zernio.com/v2` (API v2). La v1 (`https://zernio.com/api/v1`) funziona fino al **2027-03-07**; le novità sono solo in v2. In questa reference **l'unica parte ancora su v1 è l'invio di template WhatsApp** (§4.2): in v2 il campo `template` di `POST /messages` è un oggetto libero senza forma documentata (*v2 template shape undocumented as of 2026-12-09*).
+- **Convenzioni v2**: l'id di una risorsa è `id` (non `_id`); liste con `limit` + `cursor`, risposta `{ data: [...], pagination: { nextCursor, hasMore } }` (si pagina finché `hasMore` è false, rimandando `nextCursor` invariato con la stessa query; `page`/`offset`/`skip` sono rifiutati); i campi sconosciuti in body/query sono rifiutati con `400 unknown_field`; errori `{ error: { code, message, retryable, requestId } }` (si ragiona su `error.code`, si ritenta solo se `retryable`); le scritture richiedono l'header `idempotency-key` (chiave nuova per richiesta nuova, stessa chiave sui retry); lavori lunghi possono rispondere `202` con un job da seguire con `GET /jobs/{jobId}`.
 - **Auth**: header `Authorization: Bearer <ZERNIO_API_KEY>` su ogni richiesta.
 - **Formato**: richieste e risposte in JSON (`Content-Type: application/json`).
 
@@ -57,43 +58,42 @@ Zernio è un layer di messaggistica, non un CRM: non fornisce team/ruoli/permess
 
 | Metodo e path | Scopo |
 |---|---|
-| `GET /v1/whatsapp/phone-numbers` | Elenca numeri posseduti (`numbers`), collegati via Embedded Signup (`connected`) e l'eventuale `sandbox`. |
-| `GET /v1/whatsapp/phone-numbers/countries` | Paesi disponibili, prezzo mensile in cent, `needsKyc`, disponibilità calling. |
-| `POST /v1/whatsapp/phone-numbers/purchase` | Acquista un numero: `{ profileId, country }`. |
-| `GET /v1/whatsapp/number-info?accountId=<accountId>` | Snapshot live da Meta: quality rating, messaging tier, throughput, badge business. |
+| `GET /phone-numbers` | Elenca i numeri acquistati/portati su Zernio (`data`, paginato) e l'eventuale `sandbox` (in ogni pagina). |
+| `GET /accounts?platform=whatsapp` | Account WhatsApp, inclusi quelli collegati a mano via Embedded Signup (in v1 erano `connected` in `/whatsapp/phone-numbers`). `username` = numero. |
+| `GET /phone-numbers/countries` | Paesi disponibili, prezzo mensile in cent, `needsKyc`, disponibilità calling. |
+| `POST /phone-numbers` (header `idempotency-key`) | Acquista un numero: `{ profileId, country }`. |
+| `GET /channels/whatsapp/<accountId>` | Snapshot live da Meta: quality rating, messaging tier, throughput, badge business. |
 
-Shape della risposta di `GET /v1/whatsapp/phone-numbers`:
+Shape della risposta di `GET /phone-numbers`:
 
 ```json
 {
-  "numbers": [
+  "data": [
     {
-      "_id": "<phoneNumberDocId>",
+      "id": "<phoneNumberId>",
       "phoneNumber": "+1...",
       "country": "US",
       "status": "active",
       "monthlyCents": 200,
-      "profileId": { "_id": "<profileId>", "name": "..." },
-      "socialAccountId": "<accountId>",
+      "profileId": "<profileId>",
+      "whatsAppAccountId": "<accountId>",
       "provisionedAt": "...",
       "createdAt": "..."
     }
   ],
-  "connected": [
-    { "accountId": "<accountId>", "phoneNumber": "+1...", "displayName": "...", "profileId": "<profileId>", "connectedAt": "..." }
-  ],
-  "sandbox": null
+  "pagination": { "nextCursor": null, "hasMore": false },
+  "sandbox": { "phoneNumber": "+1...", "accountId": "<sandboxAccountId>", "template": { "name": "sandbox_start", "language": "en" } }
 }
 ```
 
-> Per i numeri **Zernio-provisioned** (`numbers[]`), l'`accountId` da usare nelle chiamate è il campo `socialAccountId`, non `_id` (che è il documento del numero, usato solo per gli endpoint di calling). Per i numeri **connected**, l'`accountId` è il campo omonimo.
+> Per i numeri acquistati su Zernio, l'`accountId` da usare nelle chiamate è **`whatsAppAccountId`** (`id` è il documento del numero, usato negli endpoint `/phone-numbers/{phoneNumberId}/...`). Per i numeri collegati a mano, l'`accountId` è l'`id` dell'account in `GET /accounts?platform=whatsapp`. I numeri rilasciati sono esclusi (a meno di `status=released`).
 
 ### 3.2 Connessione di una WABA
 
 Tre modalità:
 
-1. **Redirect flow (consigliato)**: `GET /v1/connect/whatsapp?profileId=<profileId>&redirect_url=...` restituisce un `authUrl` (signup Meta). Al ritorno, i query param includono `accountId`, `profileId`, `username`.
-2. **Headless credentials (no browser)**: `POST /v1/connect/whatsapp/credentials` con `{ profileId, accessToken, wabaId, phoneNumberId }`. Richiede un System User Meta con permessi `whatsapp_business_management` + `whatsapp_business_messaging`.
+1. **Redirect flow (consigliato)**: il flusso di connessione v2 passa da `POST /connections` (`createConnection`) e `GET /connections/whatsapp/sdk-config` (v1: `GET /v1/connect/whatsapp?profileId=<profileId>&redirect_url=...` restituiva un `authUrl`); i dettagli dei campi sono nello spec v2.
+2. **Headless credentials (no browser)**: `POST /connections` (v1: `POST /v1/connect/whatsapp/credentials`; i campi della variante WhatsApp sono nello spec v2, non indovinarli). Richiede un System User Meta con permessi `whatsapp_business_management` + `whatsapp_business_messaging`.
 3. **Dashboard**: flusso guidato `Connections → Connect WhatsApp` (nuovo numero provisionato da Zernio, oppure numero esistente via Embedded Signup Meta).
 
 ### 3.3 KYC (paesi regolamentati)
@@ -102,21 +102,21 @@ I numeri non-instant richiedono un KYC one-time. Flusso essenziale:
 
 | Metodo e path | Scopo |
 |---|---|
-| `GET /v1/whatsapp/phone-numbers/availability?country=XX` | Ritorna `addressConstraint` (`geo` / `country` / `none`). |
-| `GET /v1/whatsapp/phone-numbers/kyc?country=XX&profileId=<profileId>` | Campi esatti richiesti (testo, indirizzo, documenti). |
-| `POST /v1/whatsapp/phone-numbers/kyc` | Invia i valori: `{ profileId, country, values, documents, address }`. |
-| `POST /v1/whatsapp/phone-numbers/kyc/share` | Genera un hosted KYC link white-label (single-use, 7 giorni). |
+| `GET /phone-numbers/availability?country=XX` | Ritorna `addressConstraint` (`geo` / `country` / `none`). |
+| `GET /phone-numbers/kyc-form?country=XX&profileId=<profileId>` | Campi esatti richiesti (testo, indirizzo, documenti). |
+| `POST /phone-numbers/kyc-submissions` | Invia i valori: `{ profileId, country, values, documents, address }`. |
+| `POST /phone-numbers/kyc-links` | Genera un hosted KYC link white-label (single-use, 7 giorni). |
 
 I documenti ID spesso vanno caricati con **fronte e retro in un unico file**. Zernio non storicizza la PII: la inoltra in-request al provider dei numeri.
 
 ### 3.4 Sandbox
 
-Numero WhatsApp condiviso per test senza acquisto. Presente nel campo `sandbox` di `GET /v1/whatsapp/phone-numbers`.
+Numero WhatsApp condiviso per test senza acquisto. Presente nel campo `sandbox` di `GET /phone-numbers`.
 
 | Metodo e path | Scopo |
 |---|---|
-| `POST /v1/whatsapp/sandbox/sessions` | Attiva una sessione: `{ phone }` invia il template `sandbox_start`. |
-| `DELETE /v1/whatsapp/sandbox/sessions/<sessionId>` | Chiude la sessione (per cambiare telefono). |
+| `POST /channels/whatsapp/sandbox/sessions` | Attiva una sessione: `{ phone }` invia il template `sandbox_start`. |
+| `DELETE /channels/whatsapp/sandbox/sessions/<sessionId>` | Chiude la sessione (per cambiare telefono). |
 
 Limiti: 1 sessione attiva per utente, 50 messaggi / 5 destinatari distinti per 24h, gratis. Unico template ammesso: `sandbox_start`.
 
@@ -130,19 +130,21 @@ Messaggi free-form solo entro 24 ore dall'ultimo messaggio del cliente. Fuori da
 
 ### 4.2 Inbox: invio 1:1
 
-**Testo libero dentro un thread esistente:**
+**Testo libero dentro un thread esistente** (v2):
 
 ```
-POST /v1/inbox/conversations/<conversationId>/messages
+POST /messages        (header idempotency-key obbligatorio)
 ```
 ```json
-{ "accountId": "<accountId>", "message": "Testo del messaggio" }
+{ "conversationId": "<conversationId>", "message": "Testo del messaggio" }
 ```
 
-**Template dentro un thread esistente** (riapre la finestra 24h):
+(`accountId` si passa solo insieme a `to`/`toUsername` per *aprire* una conversazione: un numero senza conversazione richiede `template` o `category`, altrimenti `400 template_required`; un contatto fuori dalla finestra 24h richiede un template approvato.)
+
+**Template dentro un thread esistente** (riapre la finestra 24h). **Resta su API v1** (*v2 template shape undocumented as of 2026-12-09*):
 
 ```
-POST /v1/inbox/conversations/<conversationId>/messages
+POST https://zernio.com/api/v1/inbox/conversations/<conversationId>/messages
 ```
 ```json
 {
@@ -161,10 +163,10 @@ POST /v1/inbox/conversations/<conversationId>/messages
 }
 ```
 
-**Apertura di una conversazione nuova con un template:**
+**Apertura di una conversazione nuova con un template** (anch'essa **su API v1**; in v2 è `POST /messages` con `accountId`, `to` e `template`, forma non documentata):
 
 ```
-POST /v1/inbox/conversations
+POST https://zernio.com/api/v1/inbox/conversations
 ```
 ```json
 {
@@ -178,20 +180,21 @@ POST /v1/inbox/conversations
 
 Shape delle risposte:
 
-- Invio in-thread: `{ "success": true, "data": { "messageId": "<messageId>" } }`.
-- Apertura conversazione: `{ "success": true, "data": { "messageId": "<messageId>", "conversationId": "<conversationId>" } }`.
+- Testo libero (v2): `{ "conversationId": "<conversationId>", "messageId": "<messageId>" }`.
+- Template in-thread (v1): `{ "success": true, "data": { "messageId": "<messageId>" } }`.
+- Apertura conversazione (v1): `{ "success": true, "data": { "messageId": "<messageId>", "conversationId": "<conversationId>" } }`.
 
 > I due percorsi template hanno **shape diverso**: annidato in `template.elements[]` per l'invio in-thread, flat (`templateName`/`templateLanguage`/`templateParams`) per l'apertura di un thread nuovo.
 
-Altre capacità dell'endpoint inbox (stesso path `.../messages`): allegati, voice note (`voiceNote: true` su audio `.ogg` OPUS), `replyTo` (quota un `platformMessageId`), messaggi interattivi (`interactive`/`buttons`), `location`/`contacts`. Reazioni via `POST /v1/inbox/.../messages/add-message-reaction`. Cancellazione outgoing: `DELETE /v1/inbox/conversations/<conversationId>/messages/<messageId>`.
+Altre capacità di `POST /messages` (v2): allegati, voice note (`voiceNote: true` su audio `.ogg` OPUS), `replyTo` (quota un `platformMessageId`), messaggi interattivi (`interactive`/`buttons`), `location`/`contacts`. Reazioni via `POST /conversations/<conversationId>/messages/<messageId>/reactions`. Cancellazione outgoing: `DELETE /conversations/<conversationId>/messages/<messageId>`.
 
 ### 4.3 Broadcast (invio massivo a template)
 
 Flusso in tre step:
 
-1. `POST /v1/broadcasts` con `{ profileId, accountId, platform: "whatsapp", name, template: { name, language, components } }`.
-2. `POST /v1/broadcasts/<broadcastId>/recipients` con `{ phones: [...] }` (E.164), oppure `{ contactIds: [...] }`, oppure `{ useSegment: true }`.
-3. `POST /v1/broadcasts/<broadcastId>/send` (immediato) oppure `POST /v1/broadcasts/<broadcastId>/schedule` con `{ scheduledAt: <ISO8601> }`.
+1. `POST /broadcasts` con `{ profileId, accountId, platform: "whatsapp", name, template: { name, language, components } }`.
+2. `POST /broadcasts/<broadcastId>/recipients` con `{ phones: [...] }` (E.164) oppure `{ contactIds: [...] }` (altri campi danno 400 `unknown_field`). Per un segmento o liste lunghe: `POST /broadcasts/<broadcastId>/recipient-imports` con `{ useSegment: true }` (o `phones`/`contactIds`) e header `idempotency-key`; risponde 202 con un job da seguire con `GET /jobs/{jobId}`.
+3. `POST /broadcasts/<broadcastId>/send` (immediato) oppure `POST /broadcasts/<broadcastId>/schedule` con `{ scheduledAt: <ISO8601> }`.
 
 Variabili per-destinatario via `template.variableMapping`, es. `{ "1": { "field": "name" }, "2": { "field": "custom", "customValue": "..." } }`. Il numero di entry deve combaciare con i segnaposto del body.
 
@@ -212,15 +215,14 @@ Gli URL media devono essere pubblici, senza auth, con `Content-Type` corretto e 
 
 | Metodo e path | Scopo |
 |---|---|
-| `GET /v1/whatsapp/templates?accountId=<accountId>` | Elenca i template. Risposta `{ templates: [...] }`. |
-| `POST /v1/whatsapp/templates` | Crea un template. Risposta `{ template: {...} }`. |
-| `DELETE /v1/whatsapp/templates/<templateName>?accountId=<accountId>` | Elimina un template. |
+| `GET /channels/whatsapp/<accountId>/templates` | Elenca i template (una voce per nome **e lingua**), paginato: `{ data, pagination }`. Filtri `name`, `status`, `language`. |
+| `POST /channels/whatsapp/<accountId>/templates` (header `idempotency-key`) | Crea un template (invia a Meta per revisione, oppure importa dalla libreria). Risposta: il template stesso. |
+| `DELETE /channels/whatsapp/<accountId>/templates/<templateId>` | Elimina **una variante di lingua** per `id`. Per tutte le lingue di un nome: elenca con `?name=` e cancella ogni `id`. Meta blocca il riuso del nome per 30 giorni. |
 
-Body di creazione:
+Body di creazione (`accountId` è nel path, **non** nel body: i campi sconosciuti sono rifiutati con `400 unknown_field`):
 
 ```json
 {
-  "accountId": "<accountId>",
   "name": "nome_template",
   "category": "UTILITY",
   "language": "it",
@@ -244,7 +246,7 @@ Shape `ZernioTemplate`:
 - `status` ∈ `APPROVED | PENDING | REJECTED`.
 - `category` ∈ `AUTHENTICATION | MARKETING | UTILITY`.
 - Solo segnaposto numerati (`{{1}}`, `{{2}}`), non nominali. Revisione Meta fino a 24h.
-- **In creazione, `type` deve essere `"body"` minuscolo.** La doc mostra `"BODY"` ma l'API reale rifiuta il maiuscolo con `400 {"error":"Invalid input"}`. In lettura, la risposta può riportare `"BODY"` maiuscolo.
+- **In creazione, `type` deve essere `"body"` minuscolo** (costante nello spec v2; la v1 rifiutava il maiuscolo con `400 {"error":"Invalid input"}`). In lettura, la risposta può riportare `"BODY"` maiuscolo.
 
 ---
 
@@ -254,44 +256,50 @@ Shape `ZernioTemplate`:
 
 - **Delivery**: `POST` al tuo endpoint per ogni evento sottoscritto. Devi rispondere `2xx` entro **5 secondi**.
 - **Retry**: fino a 7 tentativi per evento, backoff esponenziale (fino a un cap di 24h). Dopo il 7° fallimento l'evento va in dead-letter queue.
-- **Auto-disable**: il webhook viene disabilitato dopo **10 consegne fallite consecutive** (`failureCount` si azzera a ogni consegna riuscita).
-- **Idempotenza**: consegna **at-least-once**. Usa `payload.id` (o l'header `X-Zernio-Event-Id`, alias legacy `X-Late-Event-Id`) come chiave di dedup.
-- **Firma**: header `X-Zernio-Signature` (alias legacy `X-Late-Signature`) = HMAC-SHA256 hex del **raw body**, chiave = webhook secret. Verifica sempre prima di processare.
+- **Auto-disable**: il webhook viene disabilitato con **20 consegne fallite consecutive** e nessuna riuscita da 3 giorni, oppure se in errore da 3 giorni (riattivalo con `PATCH /webhooks/{webhookId}` e `isActive: true`).
+- **Idempotenza**: consegna **at-least-once**. Usa `payload.id` (o l'header `X-Zernio-Event-Id`, alias legacy `X-Late-Event-Id`; sui webhook v2 l'header `webhook-id`) come chiave di dedup.
+- **Firma**: webhook v1: header `X-Zernio-Signature` (alias legacy `X-Late-Signature`) = HMAC-SHA256 hex del **raw body**, chiave = webhook secret. Webhook creati con la API v2: **Standard Webhooks**: header `webhook-id`, `webhook-timestamp`, `webhook-signature` (`v1,<base64>`), firma = HMAC-SHA256 base64 di `<id>.<timestamp>.<raw body>` con chiave = secret `whsec_...` decodificato da base64. Verifica sempre prima di processare.
 
 ### 6.2 Gestione dei webhook
 
 | Metodo e path | Scopo |
 |---|---|
-| `GET /v1/webhooks/settings` | Elenca i webhook configurati (max 10). |
-| `POST /v1/webhooks/settings` | Crea un webhook. |
-| `PUT /v1/webhooks/settings` | Aggiorna un webhook (`_id` obbligatorio, altri campi opzionali). |
-| `DELETE /v1/webhooks/settings?id=<webhookId>` | Elimina un webhook. |
-| `GET /v1/webhooks/logs` | Log delle consegne (retention 30 giorni). |
+| `GET /webhooks` | Elenca i webhook configurati (max 50 per team, paginato). |
+| `POST /webhooks` | Crea un webhook (header `idempotency-key` obbligatorio; la risposta contiene il `secret` generato da Zernio). |
+| `PATCH /webhooks/<webhookId>` | Aggiorna i campi inviati (il secret non si cambia). |
+| `DELETE /webhooks/<webhookId>` | Elimina un webhook. |
+| `GET /webhooks/<webhookId>/credentials` | Rilegge secret e header personalizzati (solo owner/admin). |
+| `GET /webhooks/<webhookId>/deliveries` | Consegne del webhook (v1: `GET /v1/webhooks/logs`, retention 30 giorni). |
 
-Body di `POST /v1/webhooks/settings`:
+Body di `POST /webhooks` (campi sconosciuti rifiutati con `400 unknown_field`: **`secret` non è più accettato**, lo genera Zernio):
 
 | Campo | Obbligatorio | Note |
 |---|---|---|
 | `name` | Sì | 1-50 caratteri. |
 | `url` | Sì | URL valido dell'endpoint. |
 | `events` | Sì | Almeno un evento. |
-| `secret` | Consigliato | Chiave HMAC-SHA256 per la firma. |
 | `isActive` | No | Default `true`. |
 | `customHeaders` | No | Header extra nelle consegne. |
+| `profileIds` / `accountIds` | No | Solo gli eventi di quei profili/account (max 50 ciascuno). |
+| `disabledResourceGroups` | No | Gruppi di eventi da non consegnare. |
+
+La risposta (201) include `id`, `payloadVersion`, `hasSecret` e il `secret` (`whsec_...`, restituito qui; rileggibile da owner/admin con `GET /webhooks/<webhookId>/credentials`).
 
 Esempio:
 
 ```bash
-curl -X POST https://zernio.com/api/v1/webhooks/settings \
+curl -X POST https://api.zernio.com/v2/webhooks \
   -H "Authorization: Bearer $ZERNIO_API_KEY" \
   -H "Content-Type: application/json" \
+  -H "idempotency-key: $(uuidgen)" \
   -d '{
     "name": "whatsapp-inbox",
     "url": "https://tuo-dominio.example.com/webhooks/zernio",
-    "secret": "<ZERNIO_WEBHOOK_SECRET>",
     "events": ["message.received", "message.delivered", "message.read", "message.failed"]
   }'
 ```
+
+> **Webhook v1 vs v2.** Un webhook creato con la API v2 ha `payloadVersion: 2`: envelope `{ id, type, apiVersion: 2, createdAt, data: { object }, dataTruncated? }` e firma **Standard Webhooks**. Per `message.received/sent/delivered/read/failed` `data.object` è un Message v2 (`id`, `conversationId`, `accountId`, `platform`, `direction`, `message`, `senderId`, `senderName`, `senderPhoneNumber`, `attachments`, `deliveryError`). I webhook già registrati restano `payloadVersion: 1` (payload e firma v1). La tabella sotto descrive il payload **v1**; l'app normalizza entrambi (`server/zernio/webhookPayload.ts`).
 
 ### 6.3 Eventi rilevanti per WhatsApp
 
@@ -304,7 +312,7 @@ curl -X POST https://zernio.com/api/v1/webhooks/settings \
 | `conversation.started` | Prima comparsa di una conversazione | Include `contactId` risolto. |
 | `reaction.received` | Reazione emoji aggiunta/rimossa | `reaction.emoji` vuoto sulla rimozione. |
 | `call.received` / `call.ended` / `call.failed` | Eventi di WhatsApp Calling | `durationSeconds`, `billing`, `recordingUrl` su `call.ended`. |
-| `whatsapp.number.*` | Ciclo di vita del numero (`activated`, `declined`, `suspended`, `released`, ...) | Include `reason` dove applicabile. |
+| `whatsapp.account.*` | Stato dell'account WhatsApp (`status_updated`, `quality_updated`, `alert_received`, `name_status_updated`) | Eventi v2 documentati nello spec. |
 
 Shape degli oggetti chiave in un evento `message.*`:
 
@@ -365,15 +373,17 @@ function verify(rawBody: string, headers: Record<string, string | string[] | und
 }
 ```
 
+Questo è lo schema dei webhook v1. Per i webhook creati con la API v2 `server/zernio/verifyWebhook.ts` verifica anche Standard Webhooks (vedi §6.1).
+
 Punti critici: HMAC sul **raw body** (non su `JSON.stringify` del parsato), confronto a **tempo costante**, accetta entrambi gli alias di header, **fail-closed** in produzione se il secret manca.
 
 ### 6.5 Log delle consegne
 
 ```
-GET /v1/webhooks/logs?event=<evento>&status=<success|failed>&webhookId=<id>&limit=<n>&skip=<n>
+GET /webhooks/<webhookId>/deliveries?event=<evento>&status=<success|failed>&limit=<n>&cursor=<nextCursor>
 ```
 
-Retention 30 giorni. Ogni `WebhookLog` include `event`, `status`, `statusCode`, `requestPayload` (il JSON esatto consegnato), `responseBody`, `errorMessage`, `attemptNumber`, `responseTime`, `createdAt`. È il modo più affidabile per ispezionare lo shape reale di un evento.
+Paginato a cursore (v2: `GET /webhooks/{webhookId}/deliveries`, sostituisce `GET /v1/webhooks/logs`). Ogni voce include `id`, `eventId`, `event`, `status`, `statusCode`, `url`, `errorMessage`, `attemptNumber`, `responseTimeMs`, `createdAt`; `payload` (il JSON consegnato) e `responseBody` solo con `include=payload`. È il modo più affidabile per ispezionare lo shape reale di un evento.
 
 ---
 

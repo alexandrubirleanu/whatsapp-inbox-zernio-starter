@@ -47,8 +47,8 @@ Tutte in [`.env.example`](.env.example). In breve:
 |---|---|
 | `DATABASE_URL` | Connessione Postgres |
 | `SESSION_SECRET` | Firma dei cookie di sessione (`openssl rand -hex 32`) |
-| `ZERNIO_API_KEY` | API key Zernio |
-| `ZERNIO_WEBHOOK_SECRET` | Secret HMAC del webhook Zernio (`openssl rand -hex 32`) |
+| `ZERNIO_API_KEY` | API key Zernio (usata con l'API **v2**, `https://api.zernio.com/v2`) |
+| `ZERNIO_WEBHOOK_SECRET` | Secret del webhook Zernio: con `npm run register-webhook` lo genera Zernio (`whsec_...`) e va copiato qui; per un webhook già esistente usa il suo secret |
 | `RESEND_API_KEY` / `AUTH_SENDER` | Invio email (magic link + notifiche) |
 | `PUBLIC_URL` | URL pubblico dell'app (link email + webhook) |
 | `APP_NAME` | Nome usato nelle email |
@@ -64,7 +64,11 @@ Tutte in [`.env.example`](.env.example). In breve:
    ```bash
    npm run register-webhook
    ```
-   (usa `PUBLIC_URL`, `ZERNIO_API_KEY`, `ZERNIO_WEBHOOK_SECRET`). Vedi [`docs/SETUP.md`](docs/SETUP.md).
+   (usa `PUBLIC_URL` e `ZERNIO_API_KEY`; il secret lo genera Zernio, copialo in `ZERNIO_WEBHOOK_SECRET`). Vedi [`docs/SETUP.md`](docs/SETUP.md) e le note su webhook v1/v2 in [`docs/ZERNIO.md`](docs/ZERNIO.md).
+
+## API Zernio v2
+
+Lo starter usa l'API Zernio **v2** (`https://api.zernio.com/v2`, stessa API key). La v1 resta attiva fino al 2027-03-07. **Resta su v1 solo l'invio di template WhatsApp** (apertura conversazione e template in-thread): in v2 il campo `template` di `POST /messages` non ha una forma documentata (*v2 template shape undocumented as of 2026-12-09*). Dettagli in [`docs/ZERNIO.md`](docs/ZERNIO.md).
 
 ## Struttura del progetto
 
@@ -76,7 +80,7 @@ client/            UI React (Vite)
 server/
   db/              schema.ts · ensureSchema.ts (migrazione al boot) · seed.ts
   routes/          auth · api/conversations · api/templates · api/team · webhooks/zernio
-  zernio/          client.ts · templates.ts · phoneNumbers.ts · verifyWebhook.ts
+  zernio/          client.ts · http.ts · templates.ts · phoneNumbers.ts · verifyWebhook.ts
   lib/             assignment (round-robin) · phone · resend · appConfig …
 scripts/           register-webhook.mjs
 docs/              SETUP.md · ZERNIO.md · zernio-api-reference.md · WHITELABEL.md
