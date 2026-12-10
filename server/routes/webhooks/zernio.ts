@@ -8,50 +8,9 @@ import { splitFullName } from '../../lib/name'
 import { normalizePhone } from '../../lib/phone'
 import { describeMetaErrorForStorage } from '../../lib/zernioErrors'
 import { verifyZernioWebhook } from '../../zernio/verifyWebhook'
+import { normalizeWebhookEvent, type ZernioSender, type ZernioWebhookEvent } from '../../zernio/webhookPayload'
 
 const router = Router()
-
-type ZernioSender = {
-  id: string
-  contactId?: string
-  name?: string
-  phoneNumber?: string | null
-  businessScopedUserId?: string
-}
-
-type ZernioAttachment = {
-  type: string
-  url: string
-  payload?: Record<string, unknown>
-}
-
-type ZernioMessagePayload = {
-  id: string
-  conversationId: string
-  platform: string
-  platformMessageId: string
-  direction: 'incoming' | 'outgoing'
-  text: string | null
-  attachments?: ZernioAttachment[]
-  sender: ZernioSender
-  sentAt: string
-}
-
-type ZernioAccountPayload = {
-  accountId: string
-  profileId: string
-  platform: string
-}
-
-type ZernioWebhookEvent = {
-  id: string
-  event: string
-  message?: ZernioMessagePayload
-  conversation?: { id: string }
-  account?: ZernioAccountPayload
-  error?: { code?: string; title?: string; message?: string }
-  timestamp: string
-}
 
 function resolvePhone(sender: ZernioSender): string | null {
   const raw = sender.phoneNumber ?? sender.businessScopedUserId ?? sender.id ?? null
@@ -276,8 +235,16 @@ router.post('/', (req, res) => {
   // tempo, e non vogliamo tenere aperta la connessione mentre scriviamo su DB.
   res.status(200).send('ok')
 
-  processEvent(req.body as ZernioWebhookEvent).catch((error) => {
-    console.error('[zernio webhook] errore processando evento', req.body?.event, error)
+  // Accetta sia i payload v1 sia quelli dei webhook creati con la API v2 (vedi zernio/webhookPayload.ts).
+  const event = normalizeWebhookEvent(req.body)
+
+  if (event.truncated) {
+    console.warn('[zernio webhook] evento v2 troncato (dataTruncated), ignorato:', event.event, event.id)
+    return
+  }
+
+  processEvent(event).catch((error) => {
+    console.error('[zernio webhook] errore processando evento', event.event, error)
   })
 })
 

@@ -121,7 +121,7 @@ curl -X POST https://api.zernio.com/v2/webhooks \
   }'
 ```
 
-`npm run register-webhook` fa esattamente questo (non stampa il secret, a meno di `--print-secret`).
+`npm run register-webhook` fa esattamente questo (stampa il secret una sola volta alla creazione; per rileggerlo: `GET /v2/webhooks/{id}/credentials`, solo owner/admin).
 
 Campi del body:
 
@@ -134,11 +134,11 @@ Campi del body:
 | `customHeaders` | No | Header extra da includere nelle consegne. |
 | `profileIds` / `accountIds` | No | Consegna solo gli eventi di quei profili/account (max 50). |
 
-> **Attenzione: webhook v1 vs v2.** Lo spec v2 dice che un webhook creato con la API v2 ha `payloadVersion: 2` (payload "resource", firma **Standard Webhooks**) e descrive come eventi v2 `post.*`, `job.*`, `automation.run.*`, `ad_change.*`; gli eventi `message.*` compaiono solo come eventi dei webhook "older" (`payloadVersion: 1`, quelli creati con la API v1 o già esistenti). Il **formato del payload v2 degli eventi `message.*` non è documentato** e `server/routes/webhooks/zernio.ts` interpreta il payload v1. Quindi: i webhook già registrati (v1) continuano a funzionare **senza alcuna modifica** (stessa firma, stesso payload); per un webhook nuovo creato con la API v2 verifica con un evento reale (e con `GET /v2/webhooks/{webhookId}/deliveries`) che payload e parsing combacino prima di andare in produzione. Se l'API rifiuta gli eventi `message.*`, crea il webhook dal dashboard.
+> **Webhook v1 vs v2.** Un webhook creato con la API v2 ha `payloadVersion: 2`: envelope `{ id, type, apiVersion: 2, createdAt, data: { object, metadata?, legId? }, dataTruncated? }` e firma **Standard Webhooks** (`webhook-id`, `webhook-timestamp`, `webhook-signature`). Per `message.*`, `data.object` è un oggetto Message v2 (`id`, `conversationId`, `accountId`, `platform`, `direction`, `message`, `senderId`, `senderName`, `senderPhoneNumber`, `attachments`, `deliveryError`, ...). I webhook già registrati (`payloadVersion: 1`) mantengono payload e firma v1. Il ricevitore di questa app li gestisce entrambi: `server/zernio/verifyWebhook.ts` sceglie la firma dagli header, `server/zernio/webhookPayload.ts` riporta i due formati a un'unica forma interna. Se `dataTruncated` è true l'evento contiene solo `id` e `type` e viene ignorato (il messaggio si recupera con `GET /v2/conversations/{conversationId}/messages`).
 
 Puoi anche configurarlo dalla dashboard su [zernio.com/dashboard/webhooks](https://zernio.com/dashboard/webhooks) (URL, eventi, secret). Massimo 50 webhook per team.
 
-> Zernio **disabilita automaticamente** un webhook dopo 10 consegne fallite consecutive (il contatore `failureCount` si azzera a ogni consegna riuscita). Se l'inbox smette di ricevere eventi, controlla che il webhook sia ancora `isActive`.
+> Zernio **disabilita automaticamente** un webhook quando ha 20 consegne fallite consecutive e nessuna consegna riuscita da 3 giorni, oppure è in errore da 3 giorni (riattivalo con `PATCH /v2/webhooks/{webhookId}` e `isActive: true`). Se l'inbox smette di ricevere eventi, controlla che il webhook sia ancora `isActive`.
 
 ### 4.3 Come l'app verifica la firma
 
@@ -379,7 +379,7 @@ Quando la documentazione non basta a capire lo shape esatto di un evento, il mod
 GET /v2/webhooks/<webhookId>/deliveries?event=message.received
 ```
 
-Conserva le consegne con `statusCode` e l'esito di ogni tentativo (in v1: `GET /v1/webhooks/logs`, circa 30 giorni, con il `requestPayload` completo; in v2 i parametri di `include` sono nello spec). Filtri in query: `event`, `status`, `eventId`, `fromDate`/`toDate`, più `limit`/`cursor` per la paginazione (non `skip`).
+Conserva le consegne con `statusCode` e l'esito di ogni tentativo (v2: `GET /v2/webhooks/{webhookId}/deliveries`; ogni voce ha `responseTimeMs`, mentre `payload` e `responseBody` compaiono solo con `include=payload`). Filtri in query: `event`, `status`, `eventId`, `fromDate`/`toDate`, più `limit`/`cursor` per la paginazione (non `skip`).
 
 ### 7.6 Consegna "at-least-once": deduplica sempre
 

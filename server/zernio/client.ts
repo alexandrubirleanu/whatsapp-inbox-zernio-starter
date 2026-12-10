@@ -4,6 +4,9 @@ type SendWhatsappMessageInput = {
   zernioConversationId: string
   fromZernioProfileId: string
   text: string
+  // Chiave stabile per QUESTA operazione di invio (vedi routes/api/conversations.ts): se omessa ne
+  // viene generata una nuova, quindi un retry dell'utente dopo una risposta persa duplicherebbe.
+  idempotencyKey?: string
 }
 
 // POST /v2/messages (sendMessage) invia testo libero DENTRO una conversazione già esistente
@@ -16,10 +19,11 @@ type SendWhatsappMessageInput = {
 export async function sendWhatsappMessage({
   zernioConversationId,
   text,
+  idempotencyKey,
 }: SendWhatsappMessageInput): Promise<string> {
   const json = await zernioRequest<{ conversationId?: string; messageId?: string }>('/messages', 'invio messaggio fallito', {
     method: 'POST',
-    idempotencyKey: newIdempotencyKey(),
+    idempotencyKey: idempotencyKey ?? newIdempotencyKey(),
     body: {
       conversationId: zernioConversationId,
       message: text,

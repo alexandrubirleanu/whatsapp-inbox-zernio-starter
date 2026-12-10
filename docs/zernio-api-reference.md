@@ -193,7 +193,7 @@ Altre capacità di `POST /messages` (v2): allegati, voice note (`voiceNote: true
 Flusso in tre step:
 
 1. `POST /broadcasts` con `{ profileId, accountId, platform: "whatsapp", name, template: { name, language, components } }`.
-2. `POST /broadcasts/<broadcastId>/recipients` con `{ phones: [...] }` (E.164), oppure `{ contactIds: [...] }`, oppure `{ useSegment: true }`.
+2. `POST /broadcasts/<broadcastId>/recipients` con `{ phones: [...] }` (E.164) oppure `{ contactIds: [...] }` (altri campi danno 400 `unknown_field`). Per un segmento o liste lunghe: `POST /broadcasts/<broadcastId>/recipient-imports` con `{ useSegment: true }` (o `phones`/`contactIds`) e header `idempotency-key`; risponde 202 con un job da seguire con `GET /jobs/{jobId}`.
 3. `POST /broadcasts/<broadcastId>/send` (immediato) oppure `POST /broadcasts/<broadcastId>/schedule` con `{ scheduledAt: <ISO8601> }`.
 
 Variabili per-destinatario via `template.variableMapping`, es. `{ "1": { "field": "name" }, "2": { "field": "custom", "customValue": "..." } }`. Il numero di entry deve combaciare con i segnaposto del body.
@@ -256,7 +256,7 @@ Shape `ZernioTemplate`:
 
 - **Delivery**: `POST` al tuo endpoint per ogni evento sottoscritto. Devi rispondere `2xx` entro **5 secondi**.
 - **Retry**: fino a 7 tentativi per evento, backoff esponenziale (fino a un cap di 24h). Dopo il 7° fallimento l'evento va in dead-letter queue.
-- **Auto-disable**: il webhook viene disabilitato dopo **10 consegne fallite consecutive** (`failureCount` si azzera a ogni consegna riuscita).
+- **Auto-disable**: il webhook viene disabilitato con **20 consegne fallite consecutive** e nessuna riuscita da 3 giorni, oppure se in errore da 3 giorni (riattivalo con `PATCH /webhooks/{webhookId}` e `isActive: true`).
 - **Idempotenza**: consegna **at-least-once**. Usa `payload.id` (o l'header `X-Zernio-Event-Id`, alias legacy `X-Late-Event-Id`; sui webhook v2 l'header `webhook-id`) come chiave di dedup.
 - **Firma**: webhook v1: header `X-Zernio-Signature` (alias legacy `X-Late-Signature`) = HMAC-SHA256 hex del **raw body**, chiave = webhook secret. Webhook creati con la API v2: **Standard Webhooks**: header `webhook-id`, `webhook-timestamp`, `webhook-signature` (`v1,<base64>`), firma = HMAC-SHA256 base64 di `<id>.<timestamp>.<raw body>` con chiave = secret `whsec_...` decodificato da base64. Verifica sempre prima di processare.
 
@@ -299,7 +299,7 @@ curl -X POST https://api.zernio.com/v2/webhooks \
   }'
 ```
 
-> **Webhook v1 vs v2.** Un webhook creato con la API v2 ha `payloadVersion: 2` (payload "resource": `id`, `type`, `apiVersion: 2`, `data.object`) e firma **Standard Webhooks**. Lo spec v2 elenca come eventi v2 `post.*`, `job.*`, `automation.run.*`, `ad_change.*`; gli eventi `message.*` sono documentati solo per i webhook "older" (`payloadVersion: 1`), e il **payload v2 degli eventi `message.*` non è documentato**. I webhook già registrati restano `payloadVersion: 1` e non cambiano né payload né firma.
+> **Webhook v1 vs v2.** Un webhook creato con la API v2 ha `payloadVersion: 2`: envelope `{ id, type, apiVersion: 2, createdAt, data: { object }, dataTruncated? }` e firma **Standard Webhooks**. Per `message.received/sent/delivered/read/failed` `data.object` è un Message v2 (`id`, `conversationId`, `accountId`, `platform`, `direction`, `message`, `senderId`, `senderName`, `senderPhoneNumber`, `attachments`, `deliveryError`). I webhook già registrati restano `payloadVersion: 1` (payload e firma v1). La tabella sotto descrive il payload **v1**; l'app normalizza entrambi (`server/zernio/webhookPayload.ts`).
 
 ### 6.3 Eventi rilevanti per WhatsApp
 
@@ -312,7 +312,7 @@ curl -X POST https://api.zernio.com/v2/webhooks \
 | `conversation.started` | Prima comparsa di una conversazione | Include `contactId` risolto. |
 | `reaction.received` | Reazione emoji aggiunta/rimossa | `reaction.emoji` vuoto sulla rimozione. |
 | `call.received` / `call.ended` / `call.failed` | Eventi di WhatsApp Calling | `durationSeconds`, `billing`, `recordingUrl` su `call.ended`. |
-| `whatsapp.number.*` | Ciclo di vita del numero (`activated`, `declined`, `suspended`, `released`, ...) | Include `reason` dove applicabile. |
+| `whatsapp.account.*` | Stato dell'account WhatsApp (`status_updated`, `quality_updated`, `alert_received`, `name_status_updated`) | Eventi v2 documentati nello spec. |
 
 Shape degli oggetti chiave in un evento `message.*`:
 
@@ -383,7 +383,7 @@ Punti critici: HMAC sul **raw body** (non su `JSON.stringify` del parsato), conf
 GET /webhooks/<webhookId>/deliveries?event=<evento>&status=<success|failed>&limit=<n>&cursor=<nextCursor>
 ```
 
-Paginato a cursore (v1: `GET /v1/webhooks/logs`, con `skip`, retention 30 giorni). Ogni voce include `event`, `status`, `statusCode`, `requestPayload` (il JSON esatto consegnato), `responseBody`, `errorMessage`, `attemptNumber`, `responseTime`, `createdAt`. È il modo più affidabile per ispezionare lo shape reale di un evento.
+Paginato a cursore (v2: `GET /webhooks/{webhookId}/deliveries`, sostituisce `GET /v1/webhooks/logs`). Ogni voce include `id`, `eventId`, `event`, `status`, `statusCode`, `url`, `errorMessage`, `attemptNumber`, `responseTimeMs`, `createdAt`; `payload` (il JSON consegnato) e `responseBody` solo con `include=payload`. È il modo più affidabile per ispezionare lo shape reale di un evento.
 
 ---
 

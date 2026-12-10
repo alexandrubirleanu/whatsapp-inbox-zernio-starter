@@ -69,7 +69,7 @@ Da **Team** (visibile all'admin):
 
 1. Aggiungi la persona (o usa te stesso), poi apri "Dettagli e numeri".
 2. La lista dei numeri disponibili arriva dal tuo account Zernio (`GET /api/team/available-numbers`
-   → `GET /v1/whatsapp/phone-numbers`). Collega il numero alla persona.
+   → `GET /v2/phone-numbers` + `GET /v2/accounts?platform=whatsapp`). Collega il numero alla persona.
 3. Il numero collegato diventa quello **attivo** per l'invio di quella persona. Una persona può
    avere più numeri e cambiare quello attivo.
 
@@ -120,14 +120,13 @@ npm run register-webhook
 
 Registra su Zernio (API v2, `POST /v2/webhooks`) un webhook verso `${PUBLIC_URL}/webhooks/zernio` per gli eventi
 `message.received/delivered/read/failed`. Il **secret di firma lo genera Zernio** (non puoi sceglierlo):
-rilancia con `npm run register-webhook -- --print-secret` solo se devi leggerlo (altrimenti dal dashboard)
-e copialo in `ZERNIO_WEBHOOK_SECRET`, poi riavvia l'app.
+lo script lo stampa **una sola volta** alla creazione: copialo in `ZERNIO_WEBHOOK_SECRET` e riavvia l'app.
+Se lo perdi non rilanciare lo script (creerebbe un secondo webhook): leggilo con `GET /v2/webhooks/{webhookId}/credentials`
+(solo owner/admin) o dal dashboard.
 
-> **Attenzione.** Un webhook creato con la API v2 ha `payloadVersion: 2`; per gli eventi `message.*` lo spec v2
-> non documenta il formato del payload v2 né conferma che si possano sottoscrivere (il parsing in
-> `server/routes/webhooks/zernio.ts` è quello v1). Se l'API rifiuta gli eventi, o i messaggi non compaiono,
-> crea il webhook dal dashboard Zernio. I webhook già registrati restano validi, senza modifiche.
-> Dettagli e alternative in [`ZERNIO.md`](ZERNIO.md) (§4).
+> **Nota.** Un webhook creato con la API v2 ha `payloadVersion: 2` (envelope `{ id, type, apiVersion, createdAt, data.object }`,
+> firma Standard Webhooks). Il ricevitore (`server/zernio/webhookPayload.ts`) accetta sia questo formato sia il v1 dei
+> webhook già registrati, che restano validi senza modifiche. Dettagli in [`ZERNIO.md`](ZERNIO.md) (§4).
 
 > In locale puoi testare il webhook esponendo `:3001` con un tunnel (es. `ngrok http 3001`) e
 > usando quell'URL come `PUBLIC_URL` per la registrazione.

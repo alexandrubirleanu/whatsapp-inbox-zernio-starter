@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, it } from 'node:test'
 
 import { openConversation, sendTemplateIntoThread, sendWhatsappMessage } from '../server/zernio/client'
 import { ZernioApiError, zernioList } from '../server/zernio/http'
+import { normalizeWebhookEvent } from '../server/zernio/webhookPayload'
+import { sendIdempotencyKey } from '../server/routes/api/conversations'
 import { listPhoneNumbers } from '../server/zernio/phoneNumbers'
 import { createTemplate, deleteTemplate, listTemplates } from '../server/zernio/templates'
 import { verifyZernioWebhook } from '../server/zernio/verifyWebhook'
@@ -148,16 +150,80 @@ describe('phone numbers', () => {
         : {
             json: {
               data: [
-                { id: 'accP', platform: 'whatsapp', profileId: 'p1', username: '+10000000001', displayName: 'P', createdAt: 'd' },
-                { id: 'accC', platform: 'whatsapp', profileId: 'p2', username: '+10000000002', displayName: 'C', createdAt: 'd' },
+                { id: 'accP', platform: 'whatsapp', profileId: 'p1', username: '+10000000001', displayName: 'P', status: 'connected', platformStatus: 'active', createdAt: 'd' },
+                { id: 'accC', platform: 'whatsapp', profileId: 'p2', username: '+10000000002', displayName: 'C', status: 'connected', platformStatus: 'active', createdAt: 'd' },
+                { id: 'accD', platform: 'whatsapp', profileId: 'p3', username: '+10000000003', displayName: 'D', status: 'disconnected', platformStatus: 'active', createdAt: 'd' },
+                { id: 'accK', platform: 'whatsapp', profileId: 'p4', username: '+10000000004', displayName: 'K', status: 'parked', platformStatus: 'active', createdAt: 'd' },
               ],
               pagination: { nextCursor: null, hasMore: false },
             },
           }
     const r = await listPhoneNumbers()
     assert.equal(r.numbers[0].socialAccountId, 'accP')
-    assert.deepEqual(r.connected.map((c) => c.accountId), ['accC'])
+    assert.deepEqual(r.connected.map((c) => c.accountId), ['accC']) // disconnected and parked accounts are not selectable
     assert.deepEqual(r.sandbox, { accountId: 'accS', phoneNumber: '+10000000009', template: 'sandbox_start' })
+  })
+})
+
+describe('send idempotency across user retries', () => {
+  it('derives the same key for the same operation and a new one when the text changes', () => {
+    const a = sendIdempotencyKey(7, 'op-1', 'ciao')
+    assert.ok(a)
+    assert.equal(a, sendIdempotencyKey(7, 'op-1', 'ciao'))
+    assert.notEqual(a, sendIdempotencyKey(7, 'op-1', 'ciao!')) // other body must not reuse the key (422)
+    assert.notEqual(a, sendIdempotencyKey(8, 'op-1', 'ciao'))
+    assert.equal(sendIdempotencyKey(7, undefined, 'ciao'), undefined)
+  })
+
+  it('sendWhatsappMessage sends the provided key on both attempts of the same operation', async () => {
+    responder = () => ({ json: { messageId: 'm9' } })
+    const key = sendIdempotencyKey(7, 'op-2', 'x')
+    await sendWhatsappMessage({ zernioConversationId: 'c1', fromZernioProfileId: 'acc', text: 'x', idempotencyKey: key })
+    await sendWhatsappMessage({ zernioConversationId: 'c1', fromZernioProfileId: 'acc', text: 'x', idempotencyKey: key })
+    assert.equal(calls[0].headers['idempotency-key'], key)
+    assert.equal(calls[1].headers['idempotency-key'], key)
+  })
+})
+
+describe('normalizeWebhookEvent', () => {
+  const v2Message = {
+    id: 'wamid.1',
+    conversationId: 'conv1',
+    accountId: 'acc1',
+    platform: 'whatsapp',
+    direction: 'incoming',
+    message: 'ciao',
+    senderId: '10000000001',
+    senderName: 'Test Person',
+    senderPhoneNumber: '+10000000001',
+    attachments: [{ type: 'image', url: 'https://x/y.jpg' }],
+    createdAt: '2026-12-10T10:00:00Z',
+    sentVia: null,
+  }
+
+  it('turns a v2 message.received envelope into the internal shape the router reads', () => {
+    const e = normalizeWebhookEvent({ id: 'evt_1', type: 'message.received', apiVersion: 2, createdAt: '2026-12-10T10:00:01Z', data: { object: v2Message } })
+    assert.equal(e.event, 'message.received')
+    assert.equal(e.account?.accountId, 'acc1')
+    assert.equal(e.message?.conversationId, 'conv1')
+    assert.equal(e.message?.platformMessageId, 'wamid.1')
+    assert.equal(e.message?.text, 'ciao')
+    assert.equal(e.message?.sender.phoneNumber, '+10000000001')
+    assert.equal(e.message?.attachments?.[0].url, 'https://x/y.jpg')
+    assert.equal(e.timestamp, '2026-12-10T10:00:01Z')
+  })
+
+  it('maps message.failed deliveryError to error and flags truncated events', () => {
+    const f = normalizeWebhookEvent({ id: 'e2', type: 'message.failed', apiVersion: 2, createdAt: 't', data: { object: { ...v2Message, direction: 'outgoing', deliveryError: { code: 131026, title: 'Undeliverable', message: 'nope' } } } })
+    assert.equal(f.event, 'message.failed')
+    assert.deepEqual(f.error, { code: '131026', title: 'Undeliverable', message: 'nope' })
+    const t = normalizeWebhookEvent({ id: 'e3', type: 'message.received', apiVersion: 2, createdAt: 't', dataTruncated: true, data: { object: { id: 'wamid.2', type: 'message' } } })
+    assert.equal(t.truncated, true)
+  })
+
+  it('passes v1 payloads through unchanged', () => {
+    const v1 = { id: 'e', event: 'message.received', message: { conversationId: 'c' }, account: { accountId: 'a' }, timestamp: 't' }
+    assert.equal(normalizeWebhookEvent(v1), v1 as never)
   })
 })
 

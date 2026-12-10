@@ -61,6 +61,8 @@ type V2Account = {
   profileId: string
   username: string
   displayName: string | null
+  // connected | disconnected | parked: solo i connected possono inviare.
+  status?: string
   createdAt: string
 }
 
@@ -96,7 +98,7 @@ export async function listPhoneNumbers(): Promise<ZernioPhoneNumbersResponse> {
       createdAt: n.createdAt,
     })),
     connected: whatsappAccounts
-      .filter((a) => !provisionedAccountIds.has(a.id))
+      .filter((a) => a.status === 'connected' && !provisionedAccountIds.has(a.id))
       .map((a) => ({
         accountId: a.id,
         // Per gli account WhatsApp `username` e il numero in formato internazionale.

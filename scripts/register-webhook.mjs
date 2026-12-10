@@ -11,7 +11,7 @@
 //
 // DIFFERENZE rispetto ai webhook v1 (verificate sullo spec OpenAPI v2):
 //  - il SECRET lo genera Zernio (`whsec_...`) e lo restituisce nella risposta: non si può più scegliere
-//    il proprio. Va copiato in ZERNIO_WEBHOOK_SECRET. Lo script NON lo stampa a meno di --print-secret.
+//    il proprio. Va copiato in ZERNIO_WEBHOOK_SECRET. Lo script lo stampa UNA volta alla creazione.
 //  - i webhook creati con v2 hanno payloadVersion 2 e firma Standard Webhooks (header webhook-id,
 //    webhook-timestamp, webhook-signature). Il ricevitore (server/zernio/verifyWebhook.ts) verifica
 //    entrambi gli schemi (v1 invariato).
@@ -27,7 +27,6 @@ const API_BASE = 'https://api.zernio.com/v2'
 
 const apiKey = process.env.ZERNIO_API_KEY
 const publicUrl = process.env.PUBLIC_URL
-const printSecret = process.argv.includes('--print-secret')
 
 // Gli eventi che questa app gestisce (server/routes/webhooks/zernio.ts).
 const EVENTS = ['message.received', 'message.delivered', 'message.read', 'message.failed']
@@ -84,11 +83,9 @@ console.log('   ID:           ', webhook.id)
 console.log('   URL:          ', webhookUrl)
 console.log('   Eventi:       ', EVENTS.join(', '))
 console.log('   payloadVersion:', webhook.payloadVersion)
-console.log('\nIl secret di firma è stato generato da Zernio. Copialo in ZERNIO_WEBHOOK_SECRET (env di produzione).')
-if (printSecret) {
-  console.log('   secret:', secret)
-} else {
-  console.log('   (non stampato: rilancia con --print-secret, oppure leggilo dal dashboard / GET /v2/webhooks/{id}/credentials)')
-}
+console.log('\nSecret di firma (generato da Zernio, mostrato ora): copialo in ZERNIO_WEBHOOK_SECRET (env di produzione).')
+console.log('   secret:', secret)
+console.log('   Se lo perdi NON rilanciare lo script (creerebbe un secondo webhook): leggilo con')
+console.log(`   GET ${API_BASE}/webhooks/${webhook.id}/credentials (solo owner/admin).`)
 console.log('\nRisposta Zernio (senza secret):')
 console.log(JSON.stringify(safe, null, 2))
